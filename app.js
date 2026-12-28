@@ -72,7 +72,8 @@
     localStorage.setItem(OWNER_KEYS_KEY, JSON.stringify(map));
   }
 
-  const roleFor = (code) => (getOwnerKey(code) ? "owner" : "participant");
+  const roleFor = (code, creador) => (getOwnerKey(code) && window.Extras.isMine(creador) ? "owner" : "participant");
+  const fmt = (d) => new Date(d).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
   // Acepta "14", "0014", "ats 14" o "ATS-0014"
   function normalizeCode(raw) {
@@ -207,6 +208,24 @@
     return JSON.stringify({ ...rest, fotos });
   }
 
+  const PEND = "ats_pendientes";
+  const pending = () => { try { return JSON.parse(localStorage.getItem(PEND)) || {}; } catch { return {}; } };
+  function setPending(code, value) {
+    const all = pending();
+    if (value) all[code] = value; else delete all[code];
+    localStorage.setItem(PEND, JSON.stringify(all));
+  }
+
+  async function flushPending() {
+    if (inflight) return;
+    for (const [code, ats] of Object.entries(pending())) {
+      try {
+        await send(ats);
+        if (!pending()[code]) showToast(`${code} enviado`);
+      } catch (e) { showToast(`${code}: ${e.message}`); }
+    }
+  }
+
   async function send(ats) {
     if (!isRemoteConfigured()) {
       const db = loadLocalDb();
@@ -214,13 +233,22 @@
       saveLocalDb(db);
       return;
     }
-    const res = await fetch(window.APP_CONFIG.APPS_SCRIPT_URL, {
+    let res;
+    try {
+      res = await fetch(window.APP_CONFIG.APPS_SCRIPT_URL, {
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=utf-8" },
       body: JSON.stringify({ action: "saveDraftOrClose", ownerKey: getOwnerKey(ats.nAts), ats: JSON.parse(snapshot(ats)) })
-    });
+      });
+    } catch {
+      // Sin señal: queda en el equipo y se envía después
+      setPending(ats.nAts, { ...JSON.parse(snapshot(ats)), participantes: ats.participantes || [] });
+      $("autoRefreshLabel").textContent = " · Guardado en este equipo, falta enviar";
+      return "pendiente";
+    }
     const json = await res.json();
     if (!json.ok) throw new Error(json.error || "Error al guardar.");
+    setPending(ats.nAts, null);
   }
 
   async function autoSave() {
@@ -231,9 +259,9 @@
     $("autoRefreshLabel").textContent = " · Guardando…";
     inflight = send(currentAts);
     try {
-      await inflight;
+      const result = await inflight;
       lastSaved = data;
-      $("autoRefreshLabel").textContent = " · Guardado";
+      if (result !== "pendiente") $("autoRefreshLabel").textContent = " · Guardado";
     } catch {
       $("autoRefreshLabel").textContent = " · Sin guardar, reintentando…";
     }
@@ -302,7 +330,7 @@
       card.innerHTML = `
         <h3>${cfg.title}</h3>
         <p class="muted">${cfg.hint}</p>
-        ${f.preview || f.url ? `<img class="photo-preview" src="${f.preview || f.url}" alt="${cfg.title}" />` : `<div class="photo-preview" style="display:flex;align-items:center;justify-content:center;color:#64748b;font-size:.85rem;">Sin imagen</div>`}
+        ${f.preview || f.url ? `<img class="photo-preview" src="${f.preview || f.url.replace(/.*\/d\/([^/]+).*/, "https://drive.google.com/thumbnail?id=$1&sz=w800")}" alt="${cfg.title}" />` : `<div class="photo-preview" style="display:flex;align-items:center;justify-content:center;color:#64748b;font-size:.85rem;">Sin imagen</div>`}
         ${statusBadgeHtml(f)}
       `;
       if (canEdit) {
@@ -536,8 +564,9 @@
     try {
       await inflight?.catch(() => {});
       currentAts.estado = "CERRADO";
-      await send(currentAts);
-      showToast("ATS cerrado");
+      currentAts.cerrado = new Date().toISOString();
+      const result = await send(currentAts);
+      showToast(result === "pendiente" ? "ATS cerrado. Se enviará cuando haya señal." : "ATS cerrado y enviado");
       $("autoRefreshLabel").textContent = "";
       renderAts();
     } catch (err) {
@@ -616,9 +645,14 @@
       return db[clean] || null;
     }
 
-    const res = await fetch(`${window.APP_CONFIG.APPS_SCRIPT_URL}?ats=${encodeURIComponent(clean)}`);
-    const json = await res.json();
-    return json.ok ? json.ats : null;
+    if (pending()[clean]) return pending()[clean];
+    try {
+      const res = await fetch(`${window.APP_CONFIG.APPS_SCRIPT_URL}?ats=${encodeURIComponent(clean)}`);
+      const json = await res.json();
+      return json.ok ? json.ats : null;
+    } catch {
+      return null;
+    }
   }
 
   async function refreshCurrentAts(silent = false) {
@@ -661,6 +695,8 @@
       } catch {
         items = [];
       }
+      const queued = Object.values(pending());
+      items = [...queued.map((q) => ({ ...q, pendiente: true })), ...items.filter((i) => !queued.some((q) => q.nAts === i.nAts))];
     }
 
     if (!items.length) {
@@ -678,22 +714,25 @@
       div.className = "saved-item";
       div.innerHTML = `
         <div>
-          <strong>${it.revision === "APROBADO" ? "🟢 " : it.revision === "CORREGIR" ? "🟡 " : ""}${it.nAts}</strong> — ${it.trabajo || "Sin título"}
+          <strong>${it.nAts}</strong> ${it.revision ? `<span class="badge-${it.revision}">${it.revision}</span>` : ""}${it.pendiente ? " ⏳ Falta enviar" : ""}${it.cerrado ? `<div class="muted">Finalizado: ${fmt(it.cerrado)}${it.enviado ? " · Enviado: " + fmt(it.enviado) : ""}</div>` : ""} — ${it.trabajo || "Sin título"}
           <div class="muted">Equipo: ${it.equipo || "-"} · Puntero: ${it.lider || "-"} · ${String(it.fechaHora || "").slice(0, 10)} · ${it.sector || "-"} · Estado: ${it.estado || "BORRADOR"}</div>
         </div>
         <div style="display:flex;gap:6px;">
-          <button type="button" class="btn btn-sm btn-outline" data-open="${it.nAts}">${getOwnerKey(it.nAts) ? "Abrir mi ATS" : "Entrar como técnico"}</button>
+          <button type="button" class="btn btn-sm btn-outline" data-open="${it.nAts}">${window.Extras.isSupervisor() ? "Revisar ATS" : getOwnerKey(it.nAts) && window.Extras.isMine(it.creador) ? "Abrir mi ATS" : "Abrir ATS"}</button>
         </div>
       `;
       div.querySelector("[data-open]").addEventListener("click", async () => {
         const ats = await fetchAtsByCode(it.nAts);
-        if (ats) openAtsView(ats, roleFor(ats.nAts));
+        if (ats) openAtsView(ats, roleFor(ats.nAts, ats.creador));
       });
       wrap.appendChild(div);
     });
   }
 
   function init() {
+    window.addEventListener("online", flushPending);
+    setInterval(flushPending, 20000);
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
     window.ATS = { get ats() { return currentAts; }, refresh: () => refreshCurrentAts(true) };
     $("searchText").addEventListener("input", renderSavedList);
     $("searchDate").addEventListener("change", renderSavedList);
@@ -726,7 +765,7 @@
         showToast("No se encontró ese N° de ATS.");
         return;
       }
-      openAtsView(ats, roleFor(ats.nAts));
+      openAtsView(ats, roleFor(ats.nAts, ats.creador));
     });
 
     $("btnCopyAts").addEventListener("click", () => {

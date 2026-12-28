@@ -3,6 +3,25 @@
   const $ = (id) => document.getElementById(id);
   const url = (window.APP_CONFIG || {}).APPS_SCRIPT_URL;
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const plain = (s) => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+
+// Letras que hay que cambiar para pasar de una palabra a otra
+function distance(a, b) {
+  let prev = [...Array(b.length + 1).keys()];
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = row;
+  }
+  return prev[b.length];
+}
+
+// ¿El texto contiene la frase, aun con errores de escritura?
+function near(text, phrase) {
+  const words = plain(text).split(/[^a-z0-9]+/);
+  const keys = plain(phrase).split(/[^a-z0-9]+/).filter((k) => k.length > 2);
+  return keys.length > 0 && keys.every((k) => words.some((w) => distance(w, k) <= (k.length >= 8 ? 2 : k.length >= 4 ? 1 : 0)));
+}
   let user = null;
   try { user = JSON.parse(localStorage.getItem("ats_user")); } catch {}
 
@@ -39,21 +58,39 @@
     $("pNombre").readOnly = $("pLegajo").readOnly = true;
   }
 
+  const FUENTES = ["Eléctrica", "Cinética", "Neumática", "Potencial", "Ionizante", "Mecánica", "Hidráulica", "Almacenada"];
+
   function renderPermits(ats, canEdit) {
     const box = $("permitsBox");
     const open = [...box.querySelectorAll("details[open]")].map((d) => d.dataset.id);
     ats.permiso = ats.permiso || {};
     box.innerHTML = window.PERMISOS.map((b) => `
       <details data-id="${b.id}" ${open.includes(b.id) ? "open" : ""}>
-        <summary>${esc(b.titulo)} <small>${b.items.filter((_, i) => ats.permiso[b.id + "_" + i]).length}/${b.items.length}</small></summary>
+        <summary>${esc(b.titulo)} <select data-na="${b.id}" ${canEdit ? "" : "disabled"}><option value="">—</option><option value="N/A">N/A todo</option><option value="X">Limpiar</option></select> <small>${b.items.filter((_, i) => ats.permiso[b.id + "_" + i]).length}/${b.items.length}</small></summary>
+        ${b.titulo.includes("AISLAMIENTO") ? `<div class="fuentes"><b>Fuentes de energía:</b>${FUENTES.map((f) => `<label><input type="checkbox" data-fuente="${f}" ${(ats.permiso.fuentes || []).includes(f) ? "checked" : ""} ${canEdit ? "" : "disabled"}> ${f}</label>`).join("")}<input type="text" data-otro placeholder="Otra" value="${esc(ats.permiso.otra)}" ${canEdit ? "" : "disabled"}></div>` : ""}
         ${b.items.map((q, i) => `<div class="permit-row"><span>${esc(q)}</span><select data-k="${b.id}_${i}" ${canEdit ? "" : "disabled"}>
           ${["", "SI", "NO", "N/A"].map((o) => `<option value="${o}" ${(ats.permiso[b.id + "_" + i] || "") === o ? "selected" : ""}>${o || "—"}</option>`).join("")}
         </select></div>`).join("")}
       </details>`).join("");
     box.onchange = (e) => {
+      const t = e.target;
+      if (t.dataset.fuente) {
+        ats.permiso.fuentes = [...box.querySelectorAll("[data-fuente]:checked")].map((c) => c.dataset.fuente);
+        return;
+      }
+      if (t.hasAttribute("data-otro")) { ats.permiso.otra = t.value; return; }
+      if (t.dataset.na) {
+        const block = t.closest("details");
+        const value = t.value === "X" ? "" : "N/A";
+        if (!t.value) return;
+        block.querySelectorAll("select[data-k]").forEach((s) => { s.value = value; ats.permiso[s.dataset.k] = value; });
+        block.open = true;
+        block.querySelector("small").textContent = `${value ? block.querySelectorAll("select[data-k]").length : 0}/${block.querySelectorAll("select[data-k]").length}`;
+        return;
+      }
       ats.permiso[e.target.dataset.k] = e.target.value;
       const d = e.target.closest("details");
-      d.querySelector("small").textContent = `${[...d.querySelectorAll("select")].filter((s) => s.value).length}/${d.querySelectorAll("select").length}`;
+      d.querySelector("small").textContent = `${[...d.querySelectorAll("select[data-k]")].filter((s) => s.value).length}/${d.querySelectorAll("select[data-k]").length}`;
     };
   }
 
@@ -62,6 +99,7 @@
     for (const b of window.PERMISOS) {
       const v = b.items.map((_, i) => (ats.permiso || {})[b.id + "_" + i]);
       if (!v.some(Boolean)) continue;
+      if (b.titulo.includes("AISLAMIENTO") && v.some((x) => x !== "N/A") && !(ats.permiso.fuentes || []).length && !ats.permiso.otra) return "Marcá las fuentes de energía.";
       if (v.some((x) => !x)) return `Completá: ${b.titulo}`;
       if (v.some((x, i) => x === "NO" && !b.items[i].includes("requerirá"))) return `Hay un NO en ${b.titulo}. No se puede cerrar.`;
     }
@@ -97,9 +135,15 @@
     catch (e) { alert(e.message); }
   }
 
-  window.Extras = { render: (ats, canEdit) => { renderPermits(ats, canEdit); live(ats); }, live, permitError };
+  window.Extras = { isSupervisor: () => user?.rol === "SUPERVISOR", isMine: (c) => !c || String(c) === user?.legajo, render: (ats, canEdit) => { renderPermits(ats, canEdit); live(ats); }, live, permitError };
   document.addEventListener("DOMContentLoaded", () => {
     showSession();
+    let activities = [];
+    if (url && user) post({ action: "activities" }).then((r) => (activities = r.lista)).catch(() => {});
+    $("fTrabajo").addEventListener("change", (e) => {
+      const hit = activities.find((a) => near(e.target.value, a));
+      if (hit && !plain(e.target.value).includes(plain(hit)) && confirm(`¿Quisiste decir "${hit}"?`)) e.target.value = hit;
+    });
     $("btnQuestions").onclick = loadQuestions;
     $("btnApprove").onclick = () => review("APROBADO");
     $("btnCorrect").onclick = () => review("CORREGIR");

@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ATS Colaborativo — Análisis de Trabajo Seguro</title>
   <link rel="stylesheet" href="styles.css" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <meta name="theme-color" content="#0f172a" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
 </head>
 <body>
   <header class="topbar">
@@ -162,9 +165,24 @@
         </div>
       </section>
 
+
+      <section class="card">
+        <h2>D. Permiso de trabajo (lo completa el puntero)</h2>
+        <p class="muted">Abrí solo los que apliquen. Si respondés uno, completalo entero.</p>
+        <div id="permitsBox"></div>
+      </section>
+      <section class="card">
+        <h2>E. Preguntas de seguridad</h2>
+        <button type="button" id="btnQuestions" class="btn btn-outline">Ver mis preguntas</button>
+        <div id="quizBox"></div>
+        <div class="table-wrap"><table class="ats-table participants-table">
+          <thead><tr><th>NOMBRE</th><th>PREGUNTA</th><th>RESPUESTA</th></tr></thead>
+          <tbody id="answersBody"></tbody>
+        </table></div>
+      </section>
       <!-- SECCIÓN D: PARTICIPANTES -->
       <section class="card">
-        <h2>D. Participantes del ATS</h2>
+        <h2>F. Participantes del ATS</h2>
         <p class="muted">Cada integrante se carga desde su propio celular usando el N° de ATS. Ese registro reemplaza la firma física.</p>
 
         <p><strong id="partCounter"></strong></p>
@@ -198,21 +216,6 @@
             <tbody id="participantsBody"></tbody>
           </table>
         </div>
-      </section>
-
-      <section class="card">
-        <h2>E. Permiso de trabajo (lo completa el puntero)</h2>
-        <p class="muted">Abrí solo los que apliquen. Si respondés uno, completalo entero.</p>
-        <div id="permitsBox"></div>
-      </section>
-      <section class="card">
-        <h2>F. Preguntas de seguridad</h2>
-        <button type="button" id="btnQuestions" class="btn btn-outline">Ver mis preguntas</button>
-        <div id="quizBox"></div>
-        <div class="table-wrap"><table class="ats-table participants-table">
-          <thead><tr><th>NOMBRE</th><th>PREGUNTA</th><th>RESPUESTA</th></tr></thead>
-          <tbody id="answersBody"></tbody>
-        </table></div>
       </section>
       <section class="card">
         <h2>G. Revisión del supervisor</h2>

@@ -467,3 +467,16 @@ input[type="password"] { border: 1px solid var(--border); border-radius: 8px; pa
 .permit-row select { width: 80px; flex: none; }
 #quizBox { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
 @media print { #btnQuestions, #quizBox, #supervisorBox, #userBar { display: none !important; } }
+
+.badge-APROBADO, .badge-CORREGIR { padding: 2px 8px; border-radius: 6px; font-weight: 700; font-size: .75rem; }
+.badge-APROBADO { background: #15803d; color: #fff; }
+.badge-CORREGIR { background: #facc15; color: #0f172a; }
+#permitsBox summary select { width: auto; padding: 2px; margin: 0 6px; }
+.fuentes { display: flex; flex-wrap: wrap; gap: 8px 14px; padding: 8px 0; font-size: .85rem; }
+@media print {
+  #permitsBox { columns: 2; column-gap: 8mm; }
+  #permitsBox summary { padding: 4px 0; font-size: 9pt; }
+  #permitsBox summary select, #permitsBox summary small { display: none; }
+  .permit-row { break-inside: avoid; font-size: 8pt; padding: 2px 0; }
+  .permit-row select { width: 48px; padding: 0; border: 0; appearance: none; }
+}
